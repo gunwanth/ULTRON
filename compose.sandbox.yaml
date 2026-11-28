@@ -1,0 +1,28 @@
+name: ultron-sandbox
+services:
+  gateway:
+    image: ultron-gateway:local
+    build: .
+    restart: unless-stopped
+    environment:
+      ULTRON_TOKEN: ${ULTRON_TOKEN:?set a separate sandbox token}
+      OLLAMA_URL: ${SANDBOX_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "127.0.0.1:${SANDBOX_PORT:-18642}:8642"
+    volumes:
+      - state:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8642/healthz',timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+volumes:
+  state: {}

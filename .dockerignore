@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!requirements.txt
+!ultron.py
+!background.py
+!connectors.py
+!benchmark.py
+!vault.py
+!credentials_store.py
+!deploy/
+deploy/*
+!deploy/preflight.py
+

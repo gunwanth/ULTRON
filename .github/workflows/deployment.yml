@@ -1,0 +1,35 @@
+name: Deployment checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+  deployment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment variants and exercise the sandbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ULTRON_TOKEN="$(openssl rand -hex 32)"
+          digest="sha256:$(printf '%064d' 0)"
+          export OLLAMA_IMAGE="ollama/ollama@$digest"
+          docker compose -f compose.performance.yaml config -q
+          for replicas in 1 2; do
+            python deploy/k3s.py --gateway-image "ultron@$digest" --ollama-image "$OLLAMA_IMAGE" --replicas "$replicas" | jq -e '.kind == "List" and (.items | length > 0)'
+          done
+          docker compose -f compose.sandbox.yaml up --build --wait
+          curl --fail http://localhost:18642/healthz
+          curl --fail -H "Authorization: Bearer $ULTRON_TOKEN" -H 'Content-Type: application/json' -d '{"command":"time"}' http://localhost:18642/v2/tasks | jq -e '.id'
