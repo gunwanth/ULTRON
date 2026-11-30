@@ -8,6 +8,8 @@ from pathlib import Path
 from ultron import rpc, MODEL, OLLAMA, schema
 
 
+import utils.transport
+import utils.session
 def cpu():
     ticks=list(map(int,Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
     return sum(ticks),ticks[3]+ticks[4]

@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !ultron.py
+!pcfiles.py
 !background.py
 !connectors.py
 !benchmark.py
