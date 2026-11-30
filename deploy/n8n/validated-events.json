@@ -1,0 +1,257 @@
+{
+  "id": "ultronValidatedEvents",
+  "name": "ULTRON - summarize validated events",
+  "active": false,
+  "nodes": [
+    {
+      "id": "manual-1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "fixture-1",
+      "name": "Sample events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        250,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{event_id:'event-001',amount:12}},{json:{event_id:'event-001',amount:12}},{json:{amount:'invalid'}}];"
+      }
+    },
+    {
+      "id": "validate-1",
+      "name": "Validate events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const seen = new Set();\nreturn $input.all().map(item => {\n const e=item.json;\n if (typeof e.event_id !== 'string' || !e.event_id.trim() || typeof e.amount !== 'number' || !Number.isFinite(e.amount) || e.amount <= 0) return {json:{status:'rejected',reason:'invalid_event'}};\n if (seen.has(e.event_id)) return {json:{event_id:e.event_id,status:'duplicate'}};\n seen.add(e.event_id);\n return {json:{event_id:e.event_id,amount:e.amount,status:'accepted'}};\n});"
+      }
+    },
+    {
+      "id": "hook-1",
+      "name": "ULTRON events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ultron-events",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "638fcbe2-f872-46d5-adfb-f185d9c1c244"
+    },
+    {
+      "id": "unpack",
+      "name": "Unpack batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        250,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const events = $input.first().json.body.events;\nif (!Array.isArray(events) || !events.length || events.length > 50) throw new Error('Supply 1 to 50 events');\nreturn events.map(event => ({json: event && typeof event === 'object' && !Array.isArray(event) ? event : {}}));"
+      }
+    },
+    {
+      "id": "group",
+      "name": "Count results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        750,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const results = $input.all().map(item => item.json);\nconst amounts = results.filter(event => event.status === 'accepted').map(event => event.amount);\nconst modelRequest = {\n  model: 'qwen3.5:4b',\n  stream: false,\n  think: false,\n  messages: [{\n    role: 'user',\n    content: 'In one short sentence report the accepted event count and amounts. Do not infer currency. Data: ' + JSON.stringify({count: amounts.length, amounts})\n  }],\n  options: {num_ctx: 2048, num_predict: 64, num_thread: 4, temperature: 0}\n};\nreturn [{json: {results, accepted: amounts.length, modelRequest}}];"
+      }
+    },
+    {
+      "id": "gate",
+      "name": "Has accepted events",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.accepted }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "model",
+      "name": "Summarize with Qwen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        -80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:21434/api/chat",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.modelRequest }}",
+        "options": {
+          "timeout": 195000
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "name": "Return summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        -80
+      ],
+      "parameters": {
+        "jsCode": "const summary = $input.first().json.message.content.trim();\nif (!summary) throw new Error('Model returned an empty summary');\nreturn [{json:{summary, results:$('Count results').first().json.results}}];"
+      }
+    },
+    {
+      "id": "empty",
+      "name": "No accepted events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1250,
+        120
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{summary:'No events were accepted.', results:$input.first().json.results}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample events": {
+      "main": [
+        [
+          {
+            "node": "Validate events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ULTRON events": {
+      "main": [
+        [
+          {
+            "node": "Unpack batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unpack batch": {
+      "main": [
+        [
+          {
+            "node": "Validate events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate events": {
+      "main": [
+        [
+          {
+            "node": "Count results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count results": {
+      "main": [
+        [
+          {
+            "node": "Has accepted events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has accepted events": {
+      "main": [
+        [
+          {
+            "node": "Summarize with Qwen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No accepted events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize with Qwen": {
+      "main": [
+        [
+          {
+            "node": "Return summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

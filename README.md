@@ -98,13 +98,21 @@ Click the microphone or use **Ctrl+Alt+U**. Right-click it for the text box and 
 | “What time is it?”, “date” | Local date and time |
 | “System status”, “what can you do?”, “can you access my files?”, “limitations” | Gateway reports capabilities or scope |
 | “How much RAM is free?”, “battery status” | Host telemetry; platform support applies |
-| “Open calculator”, “open notepad” | Windows overlay launches the named application |
+| “List apps”, “open Calculator”, “launch Visual Studio Code” | The Windows overlay looks up the signed-in user's registered apps by display name. Confirm the selected app in the desktop prompt. |
+| `list folder D:\Projects`, `read file D:\Projects\report.pdf` | On the paired loopback Windows gateway, enable read-only local drive access by creating `.brain/desktop/pc-files.enabled` and restarting the gateway. Uses the signed-in user's permissions. |
+| `read file page 2 D:\Projects\report.pdf`, `read bytes D:\Projects\image.png` | Pages contain 3,000 text characters, 60 folder names or 256 raw bytes. Text extraction supports UTF-8, BOM-marked Unicode, PDF text, DOCX, PPTX and XLSX. Binary previews use hexadecimal. |
+| “Open this PC”, “visit github.com”, “open website https://example.org” | Confirm to open File Explorer or an HTTPS address in your default browser. Website navigation uses your existing browser profile. Reading pages, entering forms, and accessing app data require their own integrations. |
+| “Summarize sample events” | Runs the synthetic three-event fixture through the local n8n workflow. |
+| `summarize validated events: [{"event_id":"a","amount":12}]` | Validates up to 50 events per batch. Qwen receives the accepted count and amounts. The gateway returns a spoken summary and per-event validation results in the task's `events` field. |
+| “Check the Datax repo” or “check owner/name repo” | Reads the current local Git HEAD for a configured alias, or fetches the latest default-branch commit from public GitHub. Each request performs a fresh read. The desktop launcher accepts a JSON alias-to-path object in .private/repo-status.json or ULTRON_REPO_STATUS. Status access grants no edit capability. |
 | “Speak slower”, “speak faster”, “speak softer”, “speak louder” | Adjust speech synthesis rate or volume |
 | “Search notes interview” | Searches approved Markdown folders |
 | “My calendar”, “next event” | Requires Google Calendar access |
 | “Callback messages” | Reads saved phone callback records |
 | “Explain recursion in one sentence” | Exercises inference |
 | “Draft an email”, “read this file in my configured repo”, “find jobs on my configured board” | Natural-language model requests; inspect /v2/tools for available connectors |
+
+The optional Windows events integration uses n8n 2.23.4, Node.js 22 and the cluster Ollama forward on port 21434. From the repository root run `npm.cmd install --prefix .brain/n8n/runtime --cache .brain/n8n/cache --no-audit --no-fund n8n@2.23.4`, then `.\deploy\n8n\start.ps1 -Configure`. Setup imports the inactive [workflow](deploy/n8n/validated-events.json) into a dedicated SQLite database, binds a private webhook header and publishes the local copy. Subsequent desktop launches start the configured service on 127.0.0.1:15678. Deduplication applies within each batch. An empty accepted set skips inference. This flow has no external write actions.
 
 **Speech engines.** The current overlay selects local Whisper if ULTRON_WHISPER_URL is configured; otherwise it selects Google Voice en-US when a speech key is configured and Windows Speech when it is absent. Google Voice sends captured audio to Google's recognition endpoint and offers en-US, en-IN and en-GB. Supply your own ULTRON_GOOGLE_SPEECH_KEY through the launcher environment to use Google Voice. Windows Speech uses installed desktop recognizers and their acoustic languages. Local Whisper requires a running loopback whisper.cpp server accepting multipart WAV and returning JSON text. Set ULTRON_WHISPER_URL to its inference URL, e.g. http://127.0.0.1:8080/inference. Windows speech synthesis supplies playback independently of the input engine.
 

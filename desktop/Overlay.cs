@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Speech.Recognition;
 using System.Speech.Synthesis;
@@ -302,6 +303,51 @@ public class Overlay : Window {
         using (var stream = new StreamReader(resp.GetResponseStream()))
             return codec.Deserialize<Dictionary<string,object>>(await stream.ReadToEndAsync());
     }
+    public static string DesktopCommand(string text, Func<string,bool> confirm) {
+        string command = text.Trim();
+        bool list = Regex.IsMatch(command, @"^(?:list|show) (?:installed |my )?apps[.!?]?$", RegexOptions.IgnoreCase);
+        var match = Regex.Match(command, @"^(?:please\s+)?(?:open|launch|visit)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (!list && !match.Success) return null;
+        string target = match.Groups[1].Value.Trim();
+        bool website = target.StartsWith("website ", StringComparison.OrdinalIgnoreCase) ||
+            command.StartsWith("visit ", StringComparison.OrdinalIgnoreCase);
+        target = Regex.Replace(target, @"^(?:website|app)\s+", "", RegexOptions.IgnoreCase);
+        if (website || Regex.IsMatch(target, @"^(?:\w[\w+.-]*:|(?:[\w-]+\.)+[\w-]+(?:[/?#]|$))")) {
+            Uri uri;
+            string address = target.Contains("://") ? target : "https://" + target;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri) || uri.Scheme != "https" ||
+                uri.HostNameType != UriHostNameType.Dns || !uri.Host.Contains(".") ||
+                uri.UserInfo.Length != 0 || Regex.IsMatch(target, @"[\s\\\p{C}]"))
+                return "Enter an HTTPS website address, for example https://github.com.";
+            if (!confirm(uri.AbsoluteUri)) return "Website launch cancelled.";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return "Requested " + uri.IdnHost + " in your default browser.";
+        }
+        if (Regex.IsMatch(target, @"^(?:this pc|my pc|file explorer)$", RegexOptions.IgnoreCase)) {
+            if (!confirm("This PC in File Explorer")) return "File Explorer launch cancelled.";
+            System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "shell:MyComputerFolder");
+            return "Opened This PC in File Explorer.";
+        }
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true));
+        dynamic folder = shell.NameSpace("shell:AppsFolder");
+        var names = new List<string>();
+        var matches = new List<object>();
+        foreach (dynamic item in folder.Items()) {
+            string name = item.Name;
+            names.Add(name);
+            if (String.Equals(name, target, StringComparison.OrdinalIgnoreCase)) matches.Add(item);
+        }
+        if (list) return "Installed apps:\n" + String.Join("\n", names.OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase));
+        if (matches.Count == 0) {
+            var suggestions = names.Where(n => n.IndexOf(target, StringComparison.OrdinalIgnoreCase) >= 0).Take(5).ToArray();
+            return suggestions.Length == 0 ? "No registered app matched. Say 'list apps' or enter a website address." :
+                "Use the full app name: " + String.Join(", ", suggestions) + ".";
+        }
+        if (matches.Count > 1) return "Windows lists multiple apps with that name. Choose one in the Start menu.";
+        if (!confirm("Windows app: " + target)) return "App launch cancelled.";
+        ((dynamic)matches[0]).InvokeVerb();
+        return "Requested launch of " + target + ".";
+    }
     async Task Submit(string value, bool send) {
         if (busy || (!send && String.IsNullOrWhiteSpace(value))) return;
         var currentSession = session; busy = true; Release(); idle.Stop(); Label();
@@ -318,13 +364,15 @@ public class Overlay : Window {
                 SpeakReply(output.Text);
                 return;
             }
-            if(!send && (String.Equals(value.Trim().TrimEnd('.'),"open notepad",StringComparison.OrdinalIgnoreCase) ||
-                         String.Equals(value.Trim().TrimEnd('.'),"open calculator",StringComparison.OrdinalIgnoreCase))) {
-                var name=value.IndexOf("notepad",StringComparison.OrdinalIgnoreCase)>=0?"notepad.exe":"calc.exe";
-                System.Diagnostics.Process.Start(Path.Combine(Environment.SystemDirectory,name));
-                output.Text="Opened " + name;
-                Panel(true); SpeakReply(output.Text);
-                return;
+            if (!send) {
+                string reply = DesktopCommand(value, target => MessageBox.Show(this, target, "Allow ULTRON to open this?",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+                if (reply != null) {
+                    previousTask = null;
+                    output.Text = reply; Panel(true);
+                    SpeakReply(reply.StartsWith("Installed apps:\n") ? "Your installed apps are listed." : reply);
+                    return;
+                }
             }
             var result = send ? await Post("/v2/actions/" + pending + "/approve", new { revision = revision }) :
                 await Post("/v2/tasks", new { command = value, parent = previousTask });

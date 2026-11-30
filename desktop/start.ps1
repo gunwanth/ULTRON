@@ -1,4 +1,4 @@
-param([switch]$BuildOnly,[switch]$RegisterStartup)
+param([switch]$BuildOnly,[switch]$RegisterStartup,[switch]$GatewayOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root '.brain\desktop'
@@ -14,8 +14,11 @@ if ($BuildOnly) { return }
 if ($RegisterStartup) {
     $launchArgs = '-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File "{0}"' -f $PSCommandPath
     try {
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $launchArgs
-        Register-ScheduledTask -TaskName 'ULTRON desktop' -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) -Force | Out-Null
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $launchArgs -WorkingDirectory $root
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+        Register-ScheduledTask -TaskName 'ULTRON desktop' -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal $principal -Settings $settings -Force | Out-Null
     } catch {
         $startupFolder = [Environment]::GetFolderPath('Startup')
         $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $startupFolder 'ULTRON desktop.lnk'))
@@ -26,15 +29,29 @@ if ($RegisterStartup) {
     }
 }
 if (!$env:ULTRON_GATEWAY) {
+    if (Test-Path -LiteralPath (Join-Path $out 'pc-files.enabled')) { $env:ULTRON_PC_FILES = '1' }
+    $eventState = Join-Path $root '.brain/n8n'
+    if ((Test-Path "$eventState/events.sqlite") -and (Test-Path "$eventState/webhook.key")) {
+        $eventsLauncher = Join-Path $root 'deploy/n8n/start.ps1'
+        Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy RemoteSigned -File "{0}"' -f $eventsLauncher) -WindowStyle Hidden
+    }
+    $googleGrant = Join-Path $root '.private/token.secret'
+    if (!$env:ULTRON_GOOGLE_TOKEN -and (Test-Path -LiteralPath $googleGrant -PathType Leaf)) {
+        $env:ULTRON_GOOGLE_TOKEN = $googleGrant
+    }
+    $statusFile = Join-Path $root '.private/repo-status.json'
+    if (!$env:ULTRON_REPO_STATUS -and (Test-Path $statusFile)) {
+        $env:ULTRON_REPO_STATUS = Get-Content -LiteralPath $statusFile -Raw
+    }
     if (!$env:OLLAMA_URL -and (Test-Path (Join-Path $out 'cluster-inference.enabled'))) {
         $env:OLLAMA_URL = 'http://127.0.0.1:21434'
         $env:ULTRON_MODEL = 'qwen3.5:4b'
+        $docker = Get-Command docker.exe -ErrorAction SilentlyContinue
+        if ($docker -and !(Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath $docker.Source -ArgumentList 'desktop start --detach' -WindowStyle Hidden
+        }
         $forward = Join-Path $PSScriptRoot 'forward-inference.ps1'
         Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy RemoteSigned -File "{0}"' -f $forward) -WindowStyle Hidden
-        for ($i = 0; $i -lt 30; $i++) {
-            try { Invoke-RestMethod 'http://127.0.0.1:21434/api/tags' -TimeoutSec 2 | Out-Null; break } catch {}
-            Start-Sleep -Milliseconds 500
-        }
     }
     $secret = Join-Path $out 'token.dpapi'
     if (!(Test-Path $secret)) { ConvertTo-SecureString ([guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')) -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $secret }
@@ -47,5 +64,5 @@ if (!$env:ULTRON_GATEWAY) {
         Start-Process $pythonExe -ArgumentList ('"{0}"' -f (Join-Path $root 'ultron.py')) -WorkingDirectory $root -WindowStyle Hidden
     }
 } elseif (!$env:ULTRON_TOKEN) { throw 'Set the paired gateway token first.' }
-Start-Process -FilePath $exe
+if (!$GatewayOnly) { Start-Process -FilePath $exe }
 

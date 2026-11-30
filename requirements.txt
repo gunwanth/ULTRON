@@ -3,4 +3,7 @@ google-auth-oauthlib>=1,<2
 psycopg[binary]>=3.2,<4
 mcp>=1.12,<2
 twilio>=9,<10
+pypdf>=6,<7; sys_platform == "win32"
+openpyxl>=3.1,<4; sys_platform == "win32"
+defusedxml>=0.7,<1; sys_platform == "win32"
 

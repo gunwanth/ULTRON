@@ -29,6 +29,22 @@ def repository(name):
     return Path(configured[name]).resolve(strict=True)
 
 
+def repo_status(name):
+    if re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name):
+        if name.split("/")[1] in (".", ".."):
+            raise ValueError("Invalid repository name")
+        url = "https://api.github.com/repos/" + name + "/commits?per_page=1"
+        request = Request(url, headers={"User-Agent":"ULTRON", "Accept":"application/vnd.github+json"})
+        with urlopen(request, timeout=15) as response:
+            commits = json.load(response)
+        return f"GitHub reports {name}'s default branch at {commits[0]['sha'][:12]}." if commits else "No commits found."
+    paths = setting("ULTRON_REPO_STATUS")
+    path = next((p for alias, p in paths.items() if alias.casefold() == name.casefold()), None)
+    if not path:
+        return f"Specify a public GitHub owner/repo or configure {name} as a local status alias."
+    return f"The local {name} checkout is at commit {git(path, 'rev-parse', '--short', 'HEAD').strip()}."
+
+
 def repo_file(repo, path):
     root = repository(repo)
     if Path(path).is_absolute() or Path(path).drive or ".." in Path(path).parts:
