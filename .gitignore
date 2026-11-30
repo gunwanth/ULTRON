@@ -1,9 +1,7 @@
 .brain/
-.env
 __pycache__/
 .venv/
 *.secret
-.env.*
 *.env
 *.dpapi
 .private/
@@ -24,3 +22,5 @@ k3d-*.yaml
 *.ext4
 *.vhdx
 
+config.bat
+node_modules
